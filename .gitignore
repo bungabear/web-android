@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+/instance/
+/phone.png
+/naver-*.png
+*.lnk

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>휴대폰 원격 제어</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='control.css') }}">
+  <script defer src="{{ url_for('static', filename='control.js') }}"></script>
+</head>
+<body>
+  <main>
+    <header><h1>휴대폰 원격 제어</h1><nav><a href="{{ url_for('guide') }}">사용 안내</a><button type="button" id="logout">로그아웃</button></nav></header>
+    <div class="workspace">
+      <section aria-labelledby="screen-heading">
+        <div class="heading"><h2 id="screen-heading">실시간 화면</h2><span id="connection" role="status">연결 중</span></div>
+        <div class="stage">
+          <canvas id="screen" width="270" height="600" aria-label="휴대폰 화면. 누르면 터치하고 드래그하면 스와이프합니다."></canvas>
+        </div>
+        <div class="bar">
+          <button type="button" data-key="back">뒤로</button><button type="button" data-key="home">홈</button>
+          <button type="button" id="pause">일시정지</button>
+        </div>
+        <fieldset>
+          <legend>휴대폰의 실제 화면</legend>
+          <div class="bar">
+            <label class="panel-toggle"><input id="panel-off" type="checkbox" checked disabled> 실제 패널 끄기</label>
+            <button type="button" data-display="dim">밝기 낮추기</button><button type="button" data-display="restore">밝기 복원</button>
+          </div>
+          <p class="hint" id="display-status" role="status">패널을 꺼도 웹 화면과 터치는 계속 작동합니다.</p>
+        </fieldset>
+        <label for="quality">화면 전송 화질</label>
+        <select id="quality">
+          <option value="auto">자동 · 연결 속도에 맞춤</option>
+          <option value="small">저용량 · 가로·세로 25%</option>
+          <option value="medium">표준 · 가로·세로 50%</option>
+          <option value="full">원본 · 100%</option>
+        </select>
+        <p class="hint" id="frame-timing"></p>
+        <label for="keyboard">휴대폰 키보드 입력</label>
+        <input id="keyboard" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="휴대폰 입력란을 누르고 여기에 입력">
+        <p class="hint">화면에서 드래그하면 스와이프합니다. Enter는 확인, Esc는 뒤로 가기입니다.</p>
+        <output id="input-error" role="status"></output>
+      </section>
+      <section aria-labelledby="command-heading">
+        <h2 id="command-heading">명령 전송</h2>
+        <form id="commands">
+          <label for="action">동작</label><select id="action"></select>
+          <label for="body">요청 본문 <span>JSON</span></label>
+          <textarea id="body" rows="6" spellcheck="false" required></textarea>
+          <div class="submit"><code id="endpoint"></code><button type="submit">전송</button></div>
+        </form>
+        <h3>서버 응답</h3><pre id="result" role="status">전송한 명령의 결과가 여기에 표시됩니다.</pre>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

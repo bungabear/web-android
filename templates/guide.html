@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Android USB 제어 프록시 사용 안내</title>
+  <style>
+    :root { color-scheme: light dark; --ink: #172e2a; --paper: #fafcfb; --line: #c4d6ce; --link: #006951; --panel: #eef4f0; }
+    @media (prefers-color-scheme: dark) {
+      :root { --ink: #e2efe8; --paper: #14201d; --line: #40544b; --link: #80dfbd; --panel: #21312a; }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.75 Inter, "Malgun Gothic", sans-serif; overflow-wrap: anywhere; }
+    main { max-width: 55rem; margin: auto; padding: clamp(1.1rem, 5vw, 3.5rem); }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; border-bottom: 1px solid var(--line); padding-bottom: 1rem; }
+    a { color: var(--link); text-underline-offset: .2em; }
+    h1, h2 { line-height: 1.3; letter-spacing: -.03em; }
+    h1 { font-size: clamp(1.8rem, 5vw, 2.8rem); margin: 2rem 0 1rem; }
+    h2 { margin: 2.75rem 0 .75rem; }
+    code { font: .9em/1.6 "IBM Plex Mono", Consolas, monospace; }
+    pre { padding: 1rem; background: var(--panel); border-inline-start: .2rem solid var(--link); overflow-x: auto; }
+    :not(pre) > code { background: var(--panel); padding: .08rem .25rem; border-radius: .2rem; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); padding: .5rem; }
+    th { background: var(--panel); }
+  </style>
+</head>
+<body>
+  <main>
+    <nav aria-label="휴대폰 조회">
+      <a href="{{ url_for('control') }}">실시간 화면 · 명령 전송</a>
+      <a href="{{ url_for('screen') }}">화면 캡처 보기</a>
+      <a href="{{ url_for('hierarchy') }}">UI 구조 보기</a>
+    </nav>
+    {{ guide_html | safe }}
+  </main>
+</body>
+</html>
