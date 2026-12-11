@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Undroid 세션</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f4f1;color:#203026;font:15px/1.5 system-ui,sans-serif}
+header,main{max-width:1080px;margin:auto;padding:16px 24px}header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #cdd5cf}h1{font-size:22px;margin:0}h2{font-size:17px;margin:0 0 14px}
+main{display:grid;grid-template-columns:minmax(240px,1fr) minmax(300px,1.55fr);gap:20px;align-items:start}
+section,details{padding:18px;background:white;border:1px solid #cdd5cf;border-radius:12px;margin:0 0 14px}
+button,input,select{font:inherit}#resources[hidden]{display:none}#resources{margin-bottom:10px}#resources select{padding:5px;border:1px solid #a7b5aa;border-radius:6px}button,input:not([type=file]){padding:7px 10px;border-radius:6px;border:1px solid #a7b5aa;background:white;color:inherit}
+button{cursor:pointer}button.primary{color:white;background:#205b3b;border-color:#205b3b}button:disabled{cursor:default;opacity:.5}
+.row{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.row input:not([type=file]){flex:1;min-width:110px}
+ul{padding:0;list-style:none}li button{width:100%;display:flex;justify-content:space-between;align-items:center;text-align:left;margin:2px 0}li button[aria-current=true]{background:#e4efe7;border-color:#60896c}small{color:#526457}
+#surface{width:min(100%, calc(65dvh * 9 / 16));height:auto;aspect-ratio:9/16;background:#171c19;touch-action:none;display:block;margin:10px auto}
+#surface video,#surface img{display:block;width:100%;height:100%;object-fit:fill}#surface [hidden]{display:none}#msg{color:#9a342c;overflow-wrap:anywhere}summary{cursor:pointer;font-weight:600}code{overflow-wrap:anywhere}pre{white-space:pre-wrap}hr{border:0;border-top:1px solid #dce0dc;margin:16px 0}label{display:block;margin:10px 0 4px}#state{color:#45634e}#empty{color:#59685c}
+#saved-sessions[open]>summary{margin-bottom:14px}@media(max-width:700px){main{display:block}header,main{padding:12px}#surface{width:min(100%,340px)}}
+</style></head><body>
+<header><h1>Undroid 세션</h1><button id="logout">로그아웃</button></header>
+<main><aside><details id="saved-sessions" open><summary>저장된 세션</summary><form id="create" class="row"><input name="name" aria-label="새 세션 이름" placeholder="새 세션 이름 (선택)" maxlength="64"><button class="primary">세션 추가 (기본)</button></form><ul id="list"></ul>
+<div id="manage" hidden><hr><div class="row"><button id="rename">이름 변경</button><button id="delete-session">세션 삭제</button></div><hr><form class="row" id="clone"><input name="name" aria-label="복제본 이름" placeholder="복제본 이름" maxlength="64" required><button>복제</button></form><small>저장하고 닫은 세션을 복제할 수 있습니다.</small></div></details>
+<details><summary>에이전트 HTTP API</summary><p>기준 경로는 <code>/control</code>입니다. 로그인 쿠키를 이후 요청에 함께 보내세요.</p><pre>POST /login {"password":"…"}
+GET  /api/sessions
+POST /api/sessions {"name":"작업용"}
+</pre><p>아래 경로 앞에 <code>/api/sessions/{id}</code>를 붙이세요. 좌표는 540 × 960 화면의 픽셀입니다.</p><pre>GET  /           (상태, 끝 슬래시 생략)
+POST /open
+GET  /video.mp4 (H.264 실시간 영상)
+GET  /frame.jpg
+POST /tap    {"x":260,"y":420}
+POST /swipe  {"x":200,"y":700,
+              "toX":200,"toY":300}
+POST /key    {"key":"back"}
+POST /text   {"text":"example"}
+POST /apk    (APK 바이너리)
+POST /close
+POST /rename {"name":"새 이름"}
+POST /delete {"name":"현재 이름"}
+POST /clone  {"name":"복제본"}</pre><small>JSON 본문은 application/json, APK는 application/vnd.android.package-archive를 사용합니다.</small></details><p id="msg" role="alert"></p></aside>
+<section><h2 id="title">원격 화면</h2><p id="empty">세션을 선택하거나 새로 만드세요.</p><div id="selected" hidden><div class="row" id="resources"><label>CPU <select id="cpus" aria-label="CPU"><option value="2">2 vCPU</option><option value="4">4 vCPU</option></select></label><label>RAM <select id="memory" aria-label="RAM"><option value="1024">1 GiB</option><option value="2048">2 GiB</option><option value="4096">4 GiB</option></select></label></div><div class="row"><button id="open" class="primary">세션 열기</button><button id="close">저장하고 닫기</button><span id="state"></span></div>
+<label for="transport">화면 연결 방식</label><select id="transport"><option value="webrtc">WebRTC</option><option value="mp4">MP4</option><option value="jpg">JPG</option></select>
+<div id="viewer" hidden><div id="surface" tabindex="0" aria-label="Android 원격 제어"><img id="still" hidden alt="Android 현재 화면" draggable="false"><video id="frame" aria-label="Android 실시간 영상" autoplay muted playsinline disablepictureinpicture></video></div><small id="video-state" role="status"></small> <button id="retry-stream" hidden>다시 연결</button><div class="row"><button data-key="back">뒤로</button><button data-key="enter">Enter</button><button data-key="backspace">⌫</button></div>
+<form class="row" id="text"><input name="text" aria-label="Android에 입력할 텍스트" placeholder="영문·숫자·기호 입력" maxlength="1024" autocomplete="off" required><button>전송</button></form><label for="apk">APK · XAPK 설치 (최대 500 MB)</label><input id="apk" type="file"><small id="apkstate"></small></div></div></section></main>
+<script>
+const el=id=>document.getElementById(id);
+let current='',sessions=[],version=0,busy=false,videoAbort=null,start=null;
+const root='/control/api/sessions';
+async function request(url,method='GET',data){
+  const opts={method};
+  if(data instanceof File){opts.headers={'Content-Type':'application/vnd.android.package-archive'};opts.body=data}
+  else if(data!==undefined){opts.headers={'Content-Type':'application/json'};opts.body=JSON.stringify(data)}
+  const r=await fetch(url,{...opts,cache:'no-store'});if(r.status===401){location.reload();throw Error('로그인이 필요합니다.')}
+  if(!r.ok)throw Error((await r.text()).slice(0,250));return r;
+}
+function selected(){return sessions.find(s=>s.id===current)}
+function path(suffix=''){return root+'/'+current+suffix}
+function draw(){
+ const s=selected();el('list').replaceChildren(...sessions.map(item=>{const li=document.createElement('li'),btn=document.createElement('button'),flag=document.createElement('small');btn.textContent=item.name;flag.textContent=item.running?'실행 중':'저장됨';btn.append(flag);btn.setAttribute('aria-current',String(item.id===current));btn.disabled=busy;btn.onclick=()=>select(item.id);li.append(btn);return li}));
+ el('empty').hidden=!!s;el('selected').hidden=!s;el('manage').hidden=!s;el('title').textContent=s?.name||'원격 화면';
+ el('resources').hidden=!!s?.running;el('cpus').disabled=el('memory').disabled=busy;
+ el('open').disabled=busy||s?.running;el('close').disabled=busy||!s?.running;el('viewer').hidden=!s?.running;
+ el('rename').disabled=busy||!s;el('delete-session').disabled=busy||!s;
+ el('clone').querySelector('button').disabled=busy||s?.running;el('create').querySelector('button').disabled=busy;
+}
+function select(id){version++;current=id;el('cpus').value=selected()?.cpus??4;el('memory').value=selected()?.memoryMiB??2048;el('saved-sessions').open=!selected()?.running;stopVideo();el('state').textContent=selected()?.running?'연결 중':'저장됨';el('apkstate').textContent='';draw();if(selected()?.running){startVideo();poll(version)}}
+async function poll(v){
+ if(v!==version)return;
+ try{if(!document.hidden){const target=path(),s=await (await request(target)).json();if(v!==version)return;if(!s.running){await refresh(current);return}
+ el('state').textContent=s.stage+' · '+s.cpus+' vCPU · '+(s.memoryMiB/1024)+' GiB';el('apkstate').textContent=s.apk||'';
+ }}catch(e){if(v===version)el('state').textContent=e.message}if(v===version)setTimeout(()=>poll(v),2000)
+}
+function stopVideo(){
+ if(videoAbort)videoAbort.abort();
+ videoAbort=null;
+ start=null;
+ el('retry-stream').hidden=true;
+ const player=el('frame');player.pause();player.srcObject=null;player.removeAttribute('src');player.load();
+ el('video-state').textContent='';
+}
+function nextEvent(target,event,signal){
+ return new Promise((resolve,reject)=>{
+  const clean=()=>{target.removeEventListener(event,ok);target.removeEventListener('error',bad);signal.removeEventListener('abort',bad)};
+  const ok=()=>{clean();resolve()},bad=()=>{clean();reject(Error('영상 연결 종료'))};
+  target.addEventListener(event,ok,{once:true});target.addEventListener('error',bad,{once:true});
+  signal.addEventListener('abort',bad,{once:true});if(signal.aborted)bad();
+ });
+}
+const transport=el('transport');
+try{const saved=localStorage.getItem('undroid.transport');if(['jpg','mp4','webrtc'].includes(saved))transport.value=saved}catch{}
+transport.onchange=()=>{
+ try{localStorage.setItem('undroid.transport',transport.value)}catch{}
+ stopVideo();startVideo();
+};
+el('retry-stream').onclick=()=>{stopVideo();startVideo()};
+
+async function showPictures(signal){
+ const img=el('still'),url=path('/frame.jpg');
+ let last;
+ try{
+  while(!signal.aborted){
+   const res=await fetch(url,{signal,cache:'no-store'});if(!res.ok)throw Error('JPG');
+   const blob=await res.blob();if(signal.aborted)break;
+   const previous=last;last=URL.createObjectURL(blob);img.src=last;
+   if(previous)URL.revokeObjectURL(previous);
+   await img.decode();if(signal.aborted)break;
+   el('video-state').textContent='JPG 실시간 화면';
+   await new Promise(resolve=>setTimeout(resolve,80));
+  }
+ }finally{if(last){if(img.getAttribute('src')===last)img.removeAttribute('src');URL.revokeObjectURL(last)}}
+}
+
+async function playDirect(player,controller){
+ const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+ const signal=controller.signal, url=path('/webrtc');
+ const failed=()=>{if(signal.aborted)return;controller.abort();el('video-state').textContent='WebRTC 직접 연결 실패 · 다시 연결하거나 다른 방식을 선택하세요.';el('retry-stream').hidden=false};
+ const timeout=setTimeout(failed,18000);
+ let disconnect;
+ const close=()=>{clearTimeout(timeout);clearTimeout(disconnect);pc.close()};
+ signal.addEventListener('abort',close,{once:true});
+ try{
+  pc.onconnectionstatechange=()=>{
+   clearTimeout(disconnect);
+   if(pc.connectionState==='failed')failed();
+   if(pc.connectionState==='disconnected')disconnect=setTimeout(failed,5000);
+  };
+  pc.ontrack=({track})=>{
+   if(signal.aborted)return;
+   player.srcObject=new MediaStream([track]);
+   player.play().then(()=>{
+    if(!signal.aborted){clearTimeout(timeout);el('video-state').textContent='WebRTC 직접 연결'}
+   }).catch(failed);
+  };
+  pc.addTransceiver('video',{direction:'recvonly'});
+  await pc.setLocalDescription(await pc.createOffer());
+  if(pc.iceGatheringState!=='complete')await new Promise(resolve=>{
+   const done=()=>{clearTimeout(timer);pc.removeEventListener('icegatheringstatechange',changed);resolve()};
+   const changed=()=>{if(pc.iceGatheringState==='complete')done()};
+   const timer=setTimeout(done,2500);pc.addEventListener('icegatheringstatechange',changed);
+  });
+  const res=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sdp:pc.localDescription.sdp}),signal});
+  if(!res.ok)throw Error('WebRTC');
+  const reader=res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let pending='',answered=false;
+  for(;;){
+   const {done,value}=await reader.read();if(done)throw Error('WebRTC ended');
+   if(answered)continue;
+   pending+=value;
+   if(pending.includes('\n')){await pc.setRemoteDescription(JSON.parse(pending.trim()));answered=true}
+  }
+ }finally{close();signal.removeEventListener('abort',close)}
+}
+
+async function startVideo(){
+ if(document.hidden||!selected()?.running)return;
+ if(videoAbort)videoAbort.abort();
+ const controller=new AbortController(),signal=controller.signal;
+ videoAbort=controller;
+ const player=el('frame'),url=path('/video.mp4'),label=el('video-state');
+ const mode=el('transport').value;
+ player.hidden=mode==='jpg';el('still').hidden=mode!=='jpg';el('retry-stream').hidden=true;
+ const Media=window.MediaSource||window.ManagedMediaSource;
+ const mime='video/mp4; codecs="avc1.42C01F"';
+ let objectURL;
+ try{
+  label.textContent='영상 연결 중';
+  if(mode==='webrtc'){await playDirect(player,controller);return}
+  if(mode==='jpg'){await showPictures(signal);return}
+  if(!Media?.isTypeSupported(mime)){
+   player.src=url;await player.play();label.textContent='H.264 실시간 영상';
+   await nextEvent(player,'ended',signal);throw Error('영상 종료');
+  }
+  const media=new Media();
+  const opened=nextEvent(media,'sourceopen',signal);
+  objectURL=URL.createObjectURL(media);player.src=objectURL;player.disableRemotePlayback=true;await opened;
+  const buffer=media.addSourceBuffer(mime);buffer.mode='sequence';
+  const res=await fetch(url,{signal,cache:'no-store'});
+  if(res.status===401){location.reload();return}
+  if(!res.ok)throw Error('HTTP '+res.status);
+  const reader=res.body.getReader();
+  for(;;){
+   const {done,value}=await reader.read();if(done)throw Error('영상 종료');
+   buffer.appendBuffer(value);await nextEvent(buffer,'updateend',signal);
+   const ranges=buffer.buffered;if(!ranges.length)continue;
+   const end=ranges.end(ranges.length-1);
+   if(end-player.currentTime>1.2)player.currentTime=Math.max(0,end-0.35);
+   if(player.paused)await player.play();
+   label.textContent='H.264 실시간 영상';
+   if(player.currentTime-ranges.start(0)>15){
+    buffer.remove(ranges.start(0),player.currentTime-5);await nextEvent(buffer,'updateend',signal);
+   }
+  }
+ }catch(err){
+  if(videoAbort===controller&&!signal.aborted){
+   label.textContent=mode.toUpperCase()+' 연결 실패 · 다시 연결하거나 다른 방식을 선택하세요.';
+   el('retry-stream').hidden=false;
+  }
+ }finally{controller.abort();if(objectURL)URL.revokeObjectURL(objectURL)}
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopVideo();else startVideo()});
+async function refresh(id){sessions=await (await request(root)).json();select(sessions.some(s=>s.id===id)?id:sessions[0]?.id||'')}
+async function job(fn){if(busy)return;busy=true;draw();el('msg').textContent='';try{await fn()}catch(e){el('msg').textContent=e.message}finally{busy=false;draw()}}
+for(const id of ['create','clone'])el(id).onsubmit=e=>{e.preventDefault();const f=e.target;job(async()=>{const s=await (await request(id==='create'?root:path('/clone'),'POST',{name:f.elements.name.value})).json();f.reset();await refresh(s.id)})};
+el('rename').onclick=()=>{
+ const s=selected();if(!s)return;
+ const name=prompt('새 세션 이름',s.name)?.trim();
+ if(!name||name===s.name)return;
+ job(async()=>{const updated=await (await request(path('/rename'),'POST',{name})).json();Object.assign(s,updated);draw()});
+};
+el('delete-session').onclick=()=>{
+ const s=selected();if(!s)return;
+ if(!confirm('“'+s.name+'” 세션을 삭제할까요? 이 세션의 앱, 로그인 정보, 저장 데이터가 영구 삭제됩니다.'))return;
+ job(async()=>{await request(path('/delete'),'POST',{name:s.name});await refresh('')});
+};
+for(const id of ['open','close'])el(id).onclick=()=>job(async()=>{el('state').textContent=id==='open'?'시작 중':'저장 중';await request(path('/'+id),'POST',id==='open'?{cpus:Number(el('cpus').value),memoryMiB:Number(el('memory').value)}:undefined);await refresh(current)});
+function command(kind,data){return request(path('/'+kind),'POST',data).catch(e=>{el('msg').textContent=e.message})}
+document.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>command('key',{key:b.dataset.key}));
+el('text').onsubmit=async e=>{e.preventDefault();await command('text',{text:e.target.elements.text.value});el('text').reset()};
+el('apk').onchange=async e=>{
+ const file=e.target.files[0];e.target.value='';if(!file)return;
+ if(!file.size||file.size>500000000){el('msg').textContent='500 MB 이하의 APK를 선택하세요.';return}
+ const dot=file.name.lastIndexOf('.');
+ const extension=dot<0?'':file.name.slice(dot);
+ const url=path('/apk/'+crypto.randomUUID().replaceAll('-','')),step=8*1024**2;
+ el('apk').disabled=true;
+ try{
+  for(let offset=0;offset<file.size;offset+=step){
+   const end=Math.min(offset+step,file.size);
+   el('msg').textContent='APK 전송 중 '+Math.floor(100*offset/file.size)+'%';
+   const options={method:'POST',headers:{'Content-Type':'application/vnd.android.package-archive',
+    'X-Undroid-Extension':encodeURIComponent(extension),'Content-Range':'bytes '+offset+'-'+(end-1)+'/'+file.size},body:file.slice(offset,end)};
+   let response;
+   for(let attempt=0;attempt<3;attempt++){
+    try{response=await fetch(url,options);if(response.status<500||attempt===2)break}
+    catch(err){if(attempt===2)throw err}
+    await new Promise(resolve=>setTimeout(resolve,750*(attempt+1)));
+   }
+   if(!response.ok)throw Error((await response.text()).slice(0,250));
+  }
+  el('msg').textContent='APK를 전달했습니다. 설치 결과는 원격 화면에 표시됩니다.';
+ }
+ catch(err){el('msg').textContent=err.message}finally{el('apk').disabled=false}
+};
+const frame=el('surface');
+function point(e){const r=frame.getBoundingClientRect();return {x:Math.min(539,Math.max(0,Math.floor((e.clientX-r.left)*540/r.width))),y:Math.min(959,Math.max(0,Math.floor((e.clientY-r.top)*960/r.height)))}}
+frame.onpointerdown=e=>{start=point(e);frame.setPointerCapture(e.pointerId);frame.focus()};
+frame.onpointercancel=()=>start=null;
+frame.onpointerup=e=>{if(!start)return;const end=point(e);if(Math.hypot(end.x-start.x,end.y-start.y)<6)command('tap',end);else command('swipe',{...start,toX:end.x,toY:end.y});start=null};
+el('logout').onclick=async()=>{await request('/control/logout','POST');location.reload()};
+refresh('').catch(e=>el('msg').textContent=e.message);
+</script></body></html>

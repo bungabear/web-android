@@ -1,0 +1,6 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Undroid 세션 로그인</title>
+<style>*{box-sizing:border-box}body{background:#eff2ef;color:#203026;font:16px system-ui,sans-serif;margin:0;min-height:100dvh;display:grid;place-items:center}main{background:white;border:1px solid #cdd5ce;border-radius:16px;width:min(90vw,370px);padding:32px}h1{font-size:26px;margin:0 0 24px}label,input,button{display:block;width:100%}input,button{padding:12px;border:1px solid #9aa99f;border-radius:7px;font:inherit;margin:7px 0 18px}button{background:#205b3b;color:white;cursor:pointer;margin-bottom:0}p{color:#922e20}</style>
+<main><h1>Undroid 세션 로그인</h1><form><label for="pw">제어 비밀번호</label><input id="pw" type="password" required autocomplete="current-password" autofocus><button>로그인</button><p role="alert"></p></form></main>
+<script>document.querySelector('form').onsubmit=async e=>{e.preventDefault();try{const r=await fetch('/control/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.querySelector('#pw').value})});if(r.ok)location.replace('/control');else throw Error(await r.text())}catch(err){document.querySelector('p').textContent=err.message}};</script>
+</html>
