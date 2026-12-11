@@ -22,6 +22,7 @@ from waitress import serve
 from panel_power import PanelPower, set_dimmed
 from session_auth import install_auth
 from video_stream import PROFILES, TouchInput, event, video_events
+from rtc_stream import install_rtc
 
 
 def create_app(device, password, *, instance_path=None):
@@ -35,6 +36,7 @@ def create_app(device, password, *, instance_path=None):
     device_lock = threading.Lock()
     panel = PanelPower(device, app.instance_path)
     touch = TouchInput(device, device_lock)
+    install_rtc(app, device, panel, device_lock, touch, session_active)
     frame_geometry = None
     guide_html = markdown(Path(__file__).with_name("README.md").read_text(encoding="utf-8"),
                           extensions=["fenced_code", "tables"])

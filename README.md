@@ -32,7 +32,9 @@ phone.example.com {
 
 브라우저에서 서버 첫 페이지의 **실시간 화면 · 명령 전송**을 누르거나 `/control`을 연다. 로그인한 뒤 화면을 클릭하면 터치, 드래그하면 스와이프가 전송된다. 휴대폰 입력란을 클릭한 후 키보드로 글을 쓰거나 붙여넣을 수 있다. 한글은 조합이 확정되면 전송된다. Enter·Backspace·방향키도 사용할 수 있다.
 
-**명령 전송**에서는 동작을 선택하고 JSON 본문을 편집한 뒤 **전송**을 누른다. 실시간 화면은 scrcpy H.264 영상으로 시작한다. 영상 연결이나 디코딩에 실패하면 JPEG로 자동 전환된다. 화면 위에서 전송 방식과 표시 FPS를 확인할 수 있다. 일시정지하거나 다른 탭으로 이동하면 수신을 멈춘다.
+**명령 전송**에서는 동작을 선택하고 JSON 본문을 편집한 뒤 **전송**을 누른다. 기본 **WebRTC** 모드는 휴대폰에서 인코딩한 H.264 영상을 전송하고 터치와 스와이프는 같은 연결의 데이터 채널로 보낸다. **화면 전송 방식 → H.264 · HTTPS 스트림**을 선택하면 기존 HTTPS 경로를 사용한다. WebRTC 연결 실패 시 H.264 HTTPS로, 이 방식도 재생할 수 없으면 JPEG로 자동 전환된다. 화면 위에서 실제 사용 중인 방식과 표시 FPS를 확인할 수 있다. 정지 화면에서는 FPS가 낮아질 수 있다. 일시정지하거나 다른 탭으로 이동하면 수신을 멈춘다.
+
+WebRTC 연결 협상에는 기존 HTTPS 도메인과 로그인 쿠키를 사용한다. 기본 STUN 서버는 `stun:stun.l.google.com:19302`다. 브라우저와 USB 연결 PC 사이에서 직접 연결이 어려운 네트워크에 TURN을 제공하려면, 서버를 시작하는 환경에 `ANDROID_RTC_ICE_SERVERS`를 JSON 배열로 지정한다. 예를 들어 `[{"urls":"turn:turn.example.com:3478","username":"USERNAME","credential":"CREDENTIAL"}]` 형식이다. 이 설정은 로그인한 브라우저에도 전달된다.
 
 자동 화질은 가로·세로 약 50%에서 시작하고, 전송이 밀리면 25%로 줄어든다. **화면 전송 화질**에서 원본이나 저용량으로 고정할 수도 있다. H.264는 최대 30fps이며 저용량·표준·원본의 목표 비트레이트는 각각 0.5·1.5·4Mbps다. JPEG로 전환되면 전환 이유와 프레임당 시간이 표시된다. **잠금 대기**는 다른 기기 작업을 기다린 시간, **캡처**는 서버의 화면 획득·처리 시간이다. **왕복·전송 등**에는 네트워크, 프록시 및 브라우저 대기가 포함된다.
 
@@ -115,6 +117,8 @@ d.close()
 | POST | `/jsonrpc/0` | 기기 측 uiautomator2 JSON-RPC 요청과 응답. 본문 형식은 `application/json` |
 | GET | `/api/screen.png` | 현재 화면 PNG. 선택적으로 `?display_id=0` 지정 |
 | GET | `/api/video` | 로그인 쿠키로 보호되는 H.264 이벤트 스트림. `?size=small`, `medium`(기본), `full`을 지원한다. 역방향 프록시에서 `text/event-stream`을 버퍼링 없이 전달해야 한다. |
+| GET | `/api/rtc/config` | 로그인한 WebRTC 클라이언트에 사용할 ICE 서버 목록을 반환한다. |
+| POST | `/api/rtc/<id>` | 32자리 소문자 16진수 연결 ID에 대해 `sdp`와 `size`로 연결을 협상한다. 같은 세션에서 `{"close":true}`를 보내면 종료한다. |
 | GET | `/api/frame.jpg` | 기본은 원본 JPEG. `?size=medium` 또는 `?size=small`로 축소할 수 있다. `X-Screen-Width`, `X-Screen-Height`는 터치에 쓰는 원본 좌표 크기다. |
 | GET | `/api/hierarchy.xml` | UI 요소의 텍스트, 식별자, 위치를 포함한 XML |
 | GET | `/api/window-size` | 화면 크기 배열 |

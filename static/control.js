@@ -36,6 +36,7 @@ const actions = [
 ];
 
 let queue = Promise.resolve();
+let rtcInput = null;
 function enqueueInput(operation) {
   const task = queue.then(operation);
   queue = task.catch(() => {});
@@ -43,6 +44,9 @@ function enqueueInput(operation) {
 }
 function send(path, body) {
   return enqueueInput(async () => {
+    if (rtcInput && (path === "api/tap" || path === "api/swipe")) {
+      return rtcInput(path.slice(4), body, [deviceWidth, deviceHeight]);
+    }
     const response = await fetch(path, {method: "POST", credentials: "same-origin",
       headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     checkSession(response);
@@ -98,6 +102,7 @@ async function refreshFrames(preferSmall = false) {
   stream?.abort();
   const controller = new AbortController();
   stream = controller;
+  rtcInput = null;
   hasFrame = false;
   if (paused || document.hidden) {
     el("connection").textContent = "일시정지";
@@ -107,13 +112,14 @@ async function refreshFrames(preferSmall = false) {
   const setting = el("quality").value;
   const size = setting === "auto" ? (preferSmall === true ? "small" : "medium") : setting;
   let fallback;
-  const modes = ["H.264"];
+  const modes = el("transport").value === "rtc" ? ["WebRTC", "H.264"] : ["H.264"];
   for (const mode of modes) {
     hasFrame = false;
     gesture = null;
     el("connection").textContent = mode + " 연결 중";
     try {
-      await playVideo(size, controller.signal, {
+      await (mode === "WebRTC" ? playRTC : playVideo)(size, controller.signal, {
+        input(fn) { if (stream === controller) rtcInput = fn; },
         reset() { hasFrame = false; gesture = null; },
         panel(off) {
           if (!panelOff.disabled && !panelOff.indeterminate) panelOff.checked = off;
@@ -229,6 +235,7 @@ async function refreshFrames(preferSmall = false) {
   }
 }
 el("quality").addEventListener("change", refreshFrames);
+el("transport").addEventListener("change", refreshFrames);
 el("pause").onclick = () => {
   paused = !paused;
   el("pause").textContent = paused ? "다시 보기" : "일시정지";

@@ -6,6 +6,7 @@
   <title>휴대폰 원격 제어</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='control.css') }}">
   <script defer src="{{ url_for('static', filename='video.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='rtc.js') }}"></script>
   <script defer src="{{ url_for('static', filename='control.js') }}"></script>
 </head>
 <body>
@@ -29,6 +30,11 @@
           </div>
           <p class="hint" id="display-status" role="status">패널을 꺼도 웹 화면과 터치는 계속 작동합니다.</p>
         </fieldset>
+        <label for="transport">화면 전송 방식</label>
+        <select id="transport">
+          <option value="rtc">WebRTC · 기본</option>
+          <option value="h264">H.264 · HTTPS 스트림</option>
+        </select>
         <label for="quality">화면 전송 화질</label>
         <select id="quality">
           <option value="auto">자동 · 연결 속도에 맞춤</option>
