@@ -97,3 +97,10 @@ def install_auth(app, password, scope):
                                 httponly=True, secure=request.is_secure or not local,
                                 samesite="Lax", path="/")
         return response
+
+    def session_active(token):
+        with lock:
+            row = db.execute("SELECT expires FROM sessions WHERE id = ?", (session_id(token),)).fetchone()
+        return row is not None and row[0] > time.time()
+
+    return session_active

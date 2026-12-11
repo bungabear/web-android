@@ -5,6 +5,7 @@ import base64
 import getpass
 import io
 import re
+import secrets
 import threading
 import time
 from http.client import HTTPException
@@ -13,13 +14,14 @@ from pathlib import Path
 import adbutils
 import uiautomator2 as u2
 from PIL import Image
-from flask import Flask, Response, abort, jsonify, render_template, request
+from flask import Flask, Response, abort, g, jsonify, render_template, request
 from markdown import markdown
 from uiautomator2.core import DEFAULT_SERVER_PORT, AdbHTTPConnection
 from uiautomator2 import exceptions as u2_errors
 from waitress import serve
 from panel_power import PanelPower, set_dimmed
 from session_auth import install_auth
+from video_stream import PROFILES, TouchInput, event, video_events
 
 
 def create_app(device, password, *, instance_path=None):
@@ -27,9 +29,12 @@ def create_app(device, password, *, instance_path=None):
         raise ValueError("A non-empty password is required")
     app = Flask(__name__, instance_path=instance_path)
     app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
-    install_auth(app, password, str(device.serial))
+    session_active = install_auth(app, password, str(device.serial))
+    viewers = {}
+    viewers_lock = threading.Lock()
     device_lock = threading.Lock()
     panel = PanelPower(device, app.instance_path)
+    touch = TouchInput(device, device_lock)
     frame_geometry = None
     guide_html = markdown(Path(__file__).with_name("README.md").read_text(encoding="utf-8"),
                           extensions=["fenced_code", "tables"])
@@ -44,7 +49,7 @@ def create_app(device, password, *, instance_path=None):
 
     @app.after_request
     def private_response(response):
-        response.headers["Cache-Control"] = "no-store"
+        response.headers["Cache-Control"] = "no-store, no-transform" if request.endpoint == "video" else "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'"
         if request.endpoint == "guide":
@@ -87,6 +92,53 @@ def create_app(device, password, *, instance_path=None):
         with device_lock:
             device.screenshot(display_id=display_id).save(buffer, format="PNG")
         return Response(buffer.getvalue(), mimetype="image/png")
+
+    @app.get("/api/video")
+    def video():
+        size = request.args.get("size", "medium")
+        if size not in PROFILES:
+            return jsonify(error="Unknown video quality"), 400
+        token = g.session_token
+        viewer = request.args.get("viewer")
+        if viewer is not None and not re.fullmatch(r"[0-9a-f]{32}", viewer):
+            return jsonify(error="Invalid viewer"), 400
+        key = (token, viewer or secrets.token_hex(16))
+        disconnected = request.environ.get("waitress.client_disconnected", lambda: False)
+
+        def packets():
+            stop = threading.Event()
+            finished = threading.Event()
+            with viewers_lock:
+                previous = viewers.get(key)
+                admitted = previous is not None or len(viewers) < 2
+                if admitted:
+                    viewers[key] = (stop, finished)
+                if previous:
+                    previous[0].set()
+            if not admitted:
+                yield event(b"unavailable")
+                return
+            try:
+                yield b": connected\n\n"
+                # A reverse proxy can keep the old upstream socket open after the
+                # browser switches quality. Release its encoder before starting another.
+                if previous and not previous[1].wait(6):
+                    yield event(b"unavailable")
+                    return
+                if stop.is_set() or disconnected():
+                    return
+                yield from video_events(device, panel, device_lock, size,
+                                        lambda: not stop.is_set() and not disconnected() and session_active(token), touch)
+            except (adbutils.AdbError, u2_errors.DeviceError, EOFError, OSError, ValueError):
+                app.logger.warning("Device video stream ended", exc_info=True)
+                yield event(b"unavailable")
+            finally:
+                with viewers_lock:
+                    if viewers.get(key) == (stop, finished):
+                        del viewers[key]
+                    finished.set()
+
+        return Response(packets(), mimetype="text/event-stream", headers={"X-Accel-Buffering": "no"})
 
     @app.get("/api/frame.jpg")
     def frame():
@@ -162,36 +214,15 @@ def create_app(device, password, *, instance_path=None):
         with device_lock:
             return jsonify(device.app_current())
 
-    def pixel_coordinates(body, fields):
-        if not isinstance(body, dict) or set(body) != set(fields):
-            return None
-        coordinates = [body[field] for field in fields]
-        if any(type(value) is not int or value < 0 for value in coordinates):
-            return None
-        width, height = device.window_size()
-        if any(x >= width or y >= height for x, y in zip(coordinates[::2], coordinates[1::2])):
-            return None
-        return coordinates
-
-    @app.post("/api/tap")
-    def tap():
-        body = request.get_json()
-        with device_lock:
-            point = pixel_coordinates(body, ("x", "y"))
-            if point is None:
-                return jsonify(error="Supply integer x and y within the current screen"), 400
-            device.click(*point)
-        return "", 204
-
-    @app.post("/api/swipe")
-    def swipe():
-        body = request.get_json()
-        with device_lock:
-            points = pixel_coordinates(body, ("x1", "y1", "x2", "y2"))
-            if points is None:
-                return jsonify(error="Supply integer x1, y1, x2 and y2 within the current screen"), 400
-            if device.swipe(*points) is False:
-                return jsonify(error="Device did not perform the swipe"), 409
+    @app.post("/api/tap", defaults={"action": "tap"})
+    @app.post("/api/swipe", defaults={"action": "swipe"})
+    def gesture(action):
+        try:
+            touch.send(action, request.get_json())
+        except ValueError as exc:
+            return jsonify(error=str(exc)), 400
+        except RuntimeError as exc:
+            return jsonify(error=str(exc)), 409
         return "", 204
 
     @app.post("/api/click")
@@ -280,6 +311,7 @@ def main():
     app = create_app(device, password)
     print(f"Android proxy listening at http://127.0.0.1:{args.port}", flush=True)
     serve(app, host="127.0.0.1", port=args.port, trusted_proxy="127.0.0.1",
+          threads=6, channel_request_lookahead=1, outbuf_high_watermark=256 * 1024,
           trusted_proxy_headers={"x-forwarded-proto"}, max_request_body_size=app.config["MAX_CONTENT_LENGTH"])
 
 

@@ -36,8 +36,13 @@ const actions = [
 ];
 
 let queue = Promise.resolve();
+function enqueueInput(operation) {
+  const task = queue.then(operation);
+  queue = task.catch(() => {});
+  return task;
+}
 function send(path, body) {
-  const task = queue.then(async () => {
+  return enqueueInput(async () => {
     const response = await fetch(path, {method: "POST", credentials: "same-origin",
       headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
     checkSession(response);
@@ -53,8 +58,6 @@ function send(path, body) {
     }
     return "HTTP " + response.status + (detail ? "\n" + detail : " · 완료");
   });
-  queue = task.catch(() => {});
-  return task;
 }
 function control(path, body) {
   el("input-error").textContent = "";
@@ -90,17 +93,60 @@ let stream;
 let gesture;
 let deviceWidth = 0;
 let deviceHeight = 0;
-async function refreshFrames() {
+async function refreshFrames(preferSmall = false) {
+  gesture = null;
   stream?.abort();
   const controller = new AbortController();
   stream = controller;
   hasFrame = false;
-  gesture = null;
   if (paused || document.hidden) {
     el("connection").textContent = "일시정지";
     return;
   }
-  el("connection").textContent = "연결 중";
+  el("frame-timing").textContent = "";
+  const setting = el("quality").value;
+  const size = setting === "auto" ? (preferSmall === true ? "small" : "medium") : setting;
+  let fallback;
+  const modes = ["H.264"];
+  for (const mode of modes) {
+    hasFrame = false;
+    gesture = null;
+    el("connection").textContent = mode + " 연결 중";
+    try {
+      await playVideo(size, controller.signal, {
+        reset() { hasFrame = false; gesture = null; },
+        panel(off) {
+          if (!panelOff.disabled && !panelOff.indeterminate) panelOff.checked = off;
+        },
+        draw(frame, width, height) {
+          if (controller.signal.aborted) return;
+          const w = frame.displayWidth || frame.videoWidth, h = frame.displayHeight || frame.videoHeight;
+          const resized = screen.width !== w || screen.height !== h;
+          if (resized) {
+            screen.width = w; screen.height = h;
+            gesture = null;
+          }
+          deviceWidth = width; deviceHeight = height;
+          ctx.drawImage(frame, 0, 0);
+          if (!hasFrame) el("connection").textContent = mode + " · 연결됨";
+          hasFrame = true;
+        },
+        stats(fps, lag) {
+          if (controller.signal.aborted || !hasFrame) return;
+          el("connection").textContent = mode + " · " + screen.width + " × " + screen.height + " · " + fps.toFixed(1) + " fps";
+          if (setting === "auto" && size === "medium" && lag > 1500) refreshFrames(true);
+        }
+      });
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      fallback = error.message;
+      el("frame-timing").textContent = fallback;
+    }
+  }
+  hasFrame = false;
+  gesture = null;
+  el("connection").textContent = "JPEG 전환 중";
+  el("frame-timing").textContent = fallback;
   let frames = 0;
   let since = performance.now();
   let autoSize = "medium";
@@ -141,7 +187,7 @@ async function refreshFrames() {
       } finally {
         bitmap.close();
       }
-      if (!hasFrame) el("connection").textContent = "연결됨";
+      if (!hasFrame) el("connection").textContent = "JPEG · 연결됨";
       hasFrame = true;
       frames++;
       const now = performance.now();
@@ -161,9 +207,9 @@ async function refreshFrames() {
         }
       }
       if (now - since >= 1000) {
-        el("connection").textContent = screen.width + " × " + screen.height + " · " +
+        el("connection").textContent = "JPEG · " + screen.width + " × " + screen.height + " · " +
           (frames * 1000 / (now - since)).toFixed(1) + " fps";
-        el("frame-timing").textContent = Math.round(blob.size / 1024) + " KiB · 잠금 대기 " +
+        el("frame-timing").textContent = fallback + " · " + Math.round(blob.size / 1024) + " KiB · 잠금 대기 " +
           Math.round(lock) + " ms · 캡처 " + Math.round(capture) + " ms · 왕복·전송 등 " +
           Math.round(transit) + " ms · 그리기 " + Math.round(now - received) + " ms";
         frames = 0;
@@ -189,7 +235,7 @@ el("pause").onclick = () => {
   refreshFrames();
 };
 document.addEventListener("visibilitychange", refreshFrames);
-window.addEventListener("pagehide", () => stream?.abort());
+window.addEventListener("pagehide", () => { gesture = null; stream?.abort(); });
 window.addEventListener("pageshow", refreshFrames);
 
 function point(event) {
