@@ -12,6 +12,13 @@ ul{padding:0;list-style:none}li button{width:100%;display:flex;justify-content:s
 #surface{width:min(100%, calc(65dvh * 9 / 16));height:auto;aspect-ratio:9/16;background:#171c19;touch-action:none;display:block;margin:10px auto}
 #surface video,#surface img{display:block;width:100%;height:100%;object-fit:fill}#surface [hidden]{display:none}#msg{color:#9a342c;overflow-wrap:anywhere}summary{cursor:pointer;font-weight:600}code{overflow-wrap:anywhere}pre{white-space:pre-wrap}hr{border:0;border-top:1px solid #dce0dc;margin:16px 0}label{display:block;margin:10px 0 4px}#state{color:#45634e}#empty{color:#59685c}
 #saved-sessions[open]>summary{margin-bottom:14px}@media(max-width:700px){main{display:block}header,main{padding:12px}#surface{width:min(100%,340px)}}
+#screen-tools{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+#screen-tools #maximize{margin-left:auto}
+#screen-view.expanded{position:fixed;inset:0;z-index:10;width:100%;height:100dvh;background:#101412;display:grid;grid-template-rows:minmax(0,1fr) auto;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.expanded #screen-area{container-type:size;display:grid;place-items:center;min-height:0}
+.expanded #surface{width:min(100cqw,calc(100cqh * 9 / 16));margin:0}
+.expanded #screen-tools{padding:6px 10px;background:#edf1ef}
+body:has(#screen-view.expanded){overflow:hidden}
 </style></head><body>
 <header><h1>Undroid 세션</h1><button id="logout">로그아웃</button></header>
 <main><aside><details id="saved-sessions" open><summary>저장된 세션</summary><form id="create" class="row"><input name="name" aria-label="새 세션 이름" placeholder="새 세션 이름 (선택)" maxlength="64"><button class="primary">세션 추가 (기본)</button></form><ul id="list"></ul>
@@ -35,11 +42,10 @@ POST /delete {"name":"현재 이름"}
 POST /clone  {"name":"복제본"}</pre><small>JSON 본문은 application/json, APK는 application/vnd.android.package-archive를 사용합니다.</small></details><p id="msg" role="alert"></p></aside>
 <section><h2 id="title">원격 화면</h2><p id="empty">세션을 선택하거나 새로 만드세요.</p><div id="selected" hidden><div class="row" id="resources"><label>CPU <select id="cpus" aria-label="CPU"><option value="2">2 vCPU</option><option value="4">4 vCPU</option></select></label><label>RAM <select id="memory" aria-label="RAM"><option value="1024">1 GiB</option><option value="2048">2 GiB</option><option value="4096">4 GiB</option></select></label></div><div class="row"><button id="open" class="primary">세션 열기</button><button id="close">저장하고 닫기</button><span id="state"></span></div>
 <label for="transport">화면 연결 방식</label><select id="transport"><option value="webrtc">WebRTC</option><option value="mp4">MP4</option><option value="jpg">JPG</option></select>
-<div id="viewer" hidden><div id="surface" tabindex="0" aria-label="Android 원격 제어"><img id="still" hidden alt="Android 현재 화면" draggable="false"><video id="frame" aria-label="Android 실시간 영상" autoplay muted playsinline disablepictureinpicture></video></div><small id="video-state" role="status"></small> <button id="retry-stream" hidden>다시 연결</button><div class="row"><button data-key="back">뒤로</button><button data-key="enter">Enter</button><button data-key="backspace">⌫</button></div>
-<form class="row" id="text"><input name="text" aria-label="Android에 입력할 텍스트" placeholder="영문·숫자·기호 입력" maxlength="1024" autocomplete="off" required><button>전송</button></form><label for="apk">APK · XAPK 설치 (최대 500 MB)</label><input id="apk" type="file"><small id="apkstate"></small></div></div></section></main>
+<div id="viewer" hidden><div id="screen-view"><div id="screen-area"><div id="surface" tabindex="0" aria-label="Android 원격 제어"><img id="still" hidden alt="Android 현재 화면" draggable="false"><video id="frame" aria-label="Android 실시간 영상" autoplay muted playsinline disablepictureinpicture></video></div></div><div id="screen-tools"><button data-key="back">뒤로</button><button data-key="enter">Enter</button><button data-key="backspace">⌫</button><button id="maximize" aria-pressed="false">화면 최대화</button></div></div><small id="video-state" role="status"></small> <button id="retry-stream" hidden>다시 연결</button><form class="row" id="text"><input name="text" aria-label="Android에 입력할 텍스트" placeholder="영문·숫자·기호 입력" maxlength="1024" autocomplete="off" required><button>전송</button></form><label for="apk">APK · XAPK 설치 (최대 500 MB)</label><input id="apk" type="file"><small id="apkstate"></small></div></div></section></main>
 <script>
 const el=id=>document.getElementById(id);
-let current='',sessions=[],version=0,busy=false,videoAbort=null,start=null;
+let current='',sessions=[],version=0,busy=false,videoAbort=null,touchChannel=null,gesture=null;
 const root='/control/api/sessions';
 async function request(url,method='GET',data){
   const opts={method};
@@ -53,6 +59,7 @@ function path(suffix=''){return root+'/'+current+suffix}
 function draw(){
  const s=selected();el('list').replaceChildren(...sessions.map(item=>{const li=document.createElement('li'),btn=document.createElement('button'),flag=document.createElement('small');btn.textContent=item.name;flag.textContent=item.running?'실행 중':'저장됨';btn.append(flag);btn.setAttribute('aria-current',String(item.id===current));btn.disabled=busy;btn.onclick=()=>select(item.id);li.append(btn);return li}));
  el('empty').hidden=!!s;el('selected').hidden=!s;el('manage').hidden=!s;el('title').textContent=s?.name||'원격 화면';
+ if(!s?.running && screenView.classList.contains('expanded')) leaveExpanded();
  el('resources').hidden=!!s?.running;el('cpus').disabled=el('memory').disabled=busy;
  el('open').disabled=busy||s?.running;el('close').disabled=busy||!s?.running;el('viewer').hidden=!s?.running;
  el('rename').disabled=busy||!s;el('delete-session').disabled=busy||!s;
@@ -66,9 +73,9 @@ async function poll(v){
  }}catch(e){if(v===version)el('state').textContent=e.message}if(v===version)setTimeout(()=>poll(v),2000)
 }
 function stopVideo(){
+ endTouch('cancel');
  if(videoAbort)videoAbort.abort();
  videoAbort=null;
- start=null;
  el('retry-stream').hidden=true;
  const player=el('frame');player.pause();player.srcObject=null;player.removeAttribute('src');player.load();
  el('video-state').textContent='';
@@ -111,7 +118,23 @@ async function playDirect(player,controller){
  const failed=()=>{if(signal.aborted)return;controller.abort();el('video-state').textContent='WebRTC 직접 연결 실패 · 다시 연결하거나 다른 방식을 선택하세요.';el('retry-stream').hidden=false};
  const timeout=setTimeout(failed,18000);
  let disconnect;
- const close=()=>{clearTimeout(timeout);clearTimeout(disconnect);pc.close()};
+ const channel=pc.createDataChannel('touch',{ordered:true});
+ channel.onopen=()=>{if(!signal.aborted)touchChannel=channel};
+ let captureLabel='WebRTC 직접 연결';
+ channel.onmessage=({data})=>{
+  if(signal.aborted)return;
+  if(gesture?.channel===channel && data==='move:'+gesture.token){
+   gesture.inFlight=Math.max(0,gesture.inFlight-1);
+   scheduleTouchMove(gesture);
+  }
+  if(data==='busy')el('msg').textContent='Android가 준비 중이거나 다른 사용자가 터치 중입니다.';
+  if(data==='tab' || data==='canvas'){
+   captureLabel=data==='canvas'?'WebRTC · 캔버스 직접 캡처':'WebRTC · 탭 캡처';
+   el('video-state').textContent=captureLabel;
+  }
+ };
+ channel.onclose=()=>{if(touchChannel===channel)touchChannel=null};
+ const close=()=>{if(touchChannel===channel)touchChannel=null;clearTimeout(timeout);clearTimeout(disconnect);pc.close()};
  signal.addEventListener('abort',close,{once:true});
  try{
   pc.onconnectionstatechange=()=>{
@@ -119,11 +142,12 @@ async function playDirect(player,controller){
    if(pc.connectionState==='failed')failed();
    if(pc.connectionState==='disconnected')disconnect=setTimeout(failed,5000);
   };
-  pc.ontrack=({track})=>{
+  pc.ontrack=({track,receiver})=>{
    if(signal.aborted)return;
+   if('jitterBufferTarget' in receiver)receiver.jitterBufferTarget=0;
    player.srcObject=new MediaStream([track]);
    player.play().then(()=>{
-    if(!signal.aborted){clearTimeout(timeout);el('video-state').textContent='WebRTC 직접 연결'}
+    if(!signal.aborted){clearTimeout(timeout);el('video-state').textContent=captureLabel}
    }).catch(failed);
   };
   pc.addTransceiver('video',{direction:'recvonly'});
@@ -236,11 +260,91 @@ el('apk').onchange=async e=>{
  }
  catch(err){el('msg').textContent=err.message}finally{el('apk').disabled=false}
 };
+const screenView=el('screen-view'), maximize=el('maximize');
+function setExpanded(active){
+ screenView.classList.toggle('expanded',active);
+ maximize.textContent=active?'최대화 해제':'화면 최대화';
+ maximize.setAttribute('aria-pressed',String(active));
+}
+function leaveExpanded(){
+ setExpanded(false);
+ if(document.fullscreenElement===screenView) document.exitFullscreen().catch(()=>{});
+}
+maximize.onclick=async()=>{
+ if(screenView.classList.contains('expanded')){leaveExpanded();return}
+ setExpanded(true);
+ if(document.fullscreenEnabled){
+  try{await screenView.requestFullscreen()}catch{/* The viewport layout remains available. */}
+ }
+};
+document.addEventListener('fullscreenchange',()=>setExpanded(document.fullscreenElement===screenView));
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape' && screenView.classList.contains('expanded')){e.preventDefault();leaveExpanded();maximize.focus()}
+});
 const frame=el('surface');
 function point(e){const r=frame.getBoundingClientRect();return {x:Math.min(539,Math.max(0,Math.floor((e.clientX-r.left)*540/r.width))),y:Math.min(959,Math.max(0,Math.floor((e.clientY-r.top)*960/r.height)))}}
-frame.onpointerdown=e=>{start=point(e);frame.setPointerCapture(e.pointerId);frame.focus()};
-frame.onpointercancel=()=>start=null;
-frame.onpointerup=e=>{if(!start)return;const end=point(e);if(Math.hypot(end.x-start.x,end.y-start.y)<6)command('tap',end);else command('swipe',{...start,toX:end.x,toY:end.y});start=null};
+function sendPoint(g,phase){
+ const event={phase,...g.point};
+ if(g.channel){
+  if(g.channel.readyState==='open'){
+   if(phase==='move'){event.gesture=g.token;g.inFlight++}
+   g.channel.send(JSON.stringify(event));
+  }
+  return;
+ }
+ // HTTP views keep only the latest queued move while a request is in flight.
+ const previous=g.queue.at(-1);
+ if(phase==='move' && previous?.phase==='move')Object.assign(previous,event);
+ else if(phase!=='hold' || !g.queue.length)g.queue.push(event);
+ if(!g.sending)void drainPoints(g);
+}
+async function drainPoints(g){
+ g.sending=true;
+ try{
+  while(g.queue.length)await request(g.url,'POST',{gesture:g.token,...g.queue.shift()});
+ }catch(error){
+  g.queue.length=0;
+  if(gesture===g){clearTouch(g);gesture=null}
+  el('msg').textContent=error.message;
+ }finally{g.sending=false}
+}
+function clearTouch(g){
+ clearInterval(g.heartbeat);cancelAnimationFrame(g.raf);
+ if(frame.hasPointerCapture(g.id))frame.releasePointerCapture(g.id);
+}
+function endTouch(phase,event){
+ const g=gesture;
+ if(!g || (event && event.pointerId!==g.id))return;
+ gesture=null;
+ if(event && phase==='up')g.point=point(event);
+ sendPoint(g,phase);clearTouch(g);
+}
+frame.onpointerdown=e=>{
+ if(gesture || !e.isPrimary || e.button!==0)return;
+ e.preventDefault();frame.setPointerCapture(e.pointerId);frame.focus({preventScroll:true});
+ const g=gesture={id:e.pointerId,point:point(e),channel:touchChannel?.readyState==='open'?touchChannel:null,
+  url:path('/pointer'),token:crypto.randomUUID().replaceAll('-',''),queue:[],sending:false,raf:0,inFlight:0,moved:false};
+ sendPoint(g,'down');
+ g.heartbeat=setInterval(()=>sendPoint(g,'hold'),1500);
+};
+frame.onpointermove=e=>{
+ const g=gesture;if(!g || g.id!==e.pointerId)return;
+ g.point=point(e);
+ g.moved=true;scheduleTouchMove(g);
+};
+function scheduleTouchMove(g){
+ if(!g.moved || g.raf || g.inFlight>=3)return;
+ g.raf=requestAnimationFrame(()=>{
+  g.raf=0;
+  if(gesture!==g)return;
+  g.moved=false;sendPoint(g,'move');
+ });
+}
+frame.onpointerup=e=>endTouch('up',e);
+frame.onpointercancel=frame.onlostpointercapture=e=>endTouch('cancel',e);
+frame.oncontextmenu=e=>e.preventDefault();
+window.addEventListener('blur',()=>endTouch('cancel'));
+window.addEventListener('pagehide',()=>endTouch('cancel'));
 el('logout').onclick=async()=>{await request('/control/logout','POST');location.reload()};
 refresh('').catch(e=>el('msg').textContent=e.message);
 </script></body></html>

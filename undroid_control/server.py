@@ -302,6 +302,16 @@ async def action(req):
     data = await body(req)
     _, page, lock = active(req.match_info["sid"])
     kind = req.match_info["kind"]
+    if kind == "pointer":
+        token = data.get("gesture")
+        phase = data.get("phase")
+        if not isinstance(token, str) or not re.fullmatch(r"[a-f0-9]{32}", token) or phase not in ("down", "move", "up", "cancel", "hold"):
+            fail(400, "Invalid pointer event")
+        owner = hashlib.sha256((req.cookies[COOKIE] + token).encode()).hexdigest()
+        point = [owner, phase, coord(data, "x", WIDTH), coord(data, "y", HEIGHT)]
+        if not await page.evaluate("point => window.undroidTouch?.(...point) === true", point):
+            fail(409, "Android touch unavailable")
+        return web.Response(status=204)
     async with lock:
         if kind == "key":
             key = data.get("key")
@@ -469,6 +479,10 @@ async def runtime_script(req):
         raise RuntimeError("Unsupported package installer")
     source = source.replace(anchor, anchor.replace("const ext = ", "const ext = window.undroidUploadTypes?.get(file.name) ?? ")
                             + "\nwindow.undroidUploadTypes?.delete(file.name);")
+    anchor = "wireInput(vm, box);"
+    if source.count(anchor) != 1:
+        raise RuntimeError("Unsupported guest input configuration")
+    source = source.replace(anchor, anchor + "\n" + (HERE / "host_touch.js").read_text("utf-8"))
     # Check the actual guest connection once Android has configured Ethernet.
     anchor = "markReady();"
     if source.count(anchor) != 1:
@@ -534,7 +548,7 @@ async def main():
             web.post(base+"/close",closed), web.get(base+"/frame.jpg",frame), web.get(base+"/video.mp4",video),
             web.post(base+"/webrtc",video), web.post(base+"/apk",apk),
             web.post(base+"/apk/{upload:[0-9a-f]{32}}",apk),
-            web.post(base+"/{kind:tap|swipe|key|text}", action)])
+            web.post(base+"/{kind:tap|swipe|key|text|pointer}", action)])
         runners = []
         try:
             for service, port in ((runtime,8793),(app,8792)):

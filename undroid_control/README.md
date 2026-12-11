@@ -2,6 +2,8 @@
 
 [제어 화면](https://undroid.bbear.kr/control)에서 세션 이름을 입력하고 **생성 → 세션 열기**를 선택한다. Android는 호스트 PC의 전용 Chrome 프로필에서 실행된다. 브라우저 탭을 닫아도 계속 실행된다. **저장하고 닫기**는 Android 디스크를 동기화한 후 Chrome을 종료한다. 닫힌 세션을 선택하고 복제본 이름을 입력하면 앱, 앱 데이터 및 브라우저 저장소가 포함된 독립 사본을 만든다. 로그인 정보가 포함된 복제본은 원본 계정을 사용할 수 있다. 웹 서비스에서 재인증을 요구할 수 있다.
 
+제어 화면은 손가락을 누르는 순간부터 Android에 터치를 전달합니다. WebRTC에서는 영상과 같은 연결의 데이터 채널로 입력을 보내고, MP4와 JPG에서는 HTTP로 전달합니다. 영상 아래의 상태 표시에서 Android 화면의 캔버스 직접 캡처와 부팅·설치 안내용 탭 캡처를 구분할 수 있습니다.
+
 ## 에이전트 사용
 
 기준 주소는 `https://undroid.bbear.kr/control`이다. JSON 요청은 `Content-Type: application/json`을 사용한다.
@@ -16,6 +18,7 @@
 | GET /api/sessions/{id}/video.mp4 | 로그인 쿠키로 받는 540×960 H.264 실시간 영상(fMP4, 목표 20 fps, 오디오 없음). 제어 화면은 같은 세션의 인코더를 공유한다. |
 | GET /api/sessions/{id}/frame.jpg | 현재 540×960 화면 |
 | POST /api/sessions/{id}/tap | 정수 픽셀 x, y |
+| POST /api/sessions/{id}/pointer | 실시간 단일 터치. 한 동작에 같은 32자리 소문자 16진수 `gesture`와 정수 `x`, `y`를 사용합니다. `phase`는 down → move 또는 hold → up 또는 cancel 순서입니다. 정지한 채 길게 누를 때는 5초가 지나기 전에 hold를 보냅니다. |
 | POST /api/sessions/{id}/swipe | 시작점 x, y 및 끝점 toX, toY |
 | POST /api/sessions/{id}/key | key에 back, enter, backspace, tab, space, left, right, up, down 중 하나 |
 | POST /api/sessions/{id}/text | text에 인쇄 가능한 ASCII 입력. 다른 문자는 Android 화면 키보드 사용 |
