@@ -97,6 +97,11 @@ let stream;
 let gesture;
 let deviceWidth = 0;
 let deviceHeight = 0;
+function sizeCanvas(width, height) {
+  screen.width = width;
+  screen.height = height;
+  screen.style.setProperty("--frame-ratio", width / height);
+}
 async function refreshFrames(preferSmall = false) {
   cancelGesture();
   stream?.abort();
@@ -129,7 +134,7 @@ async function refreshFrames(preferSmall = false) {
           const w = frame.displayWidth || frame.videoWidth, h = frame.displayHeight || frame.videoHeight;
           const resized = screen.width !== w || screen.height !== h;
           if (resized) {
-            screen.width = w; screen.height = h;
+            sizeCanvas(w, h);
             cancelGesture();
           }
           deviceWidth = width; deviceHeight = height;
@@ -191,8 +196,7 @@ async function refreshFrames(preferSmall = false) {
           cancelGesture();
           deviceWidth = width;
           deviceHeight = height;
-          screen.width = bitmap.width;
-          screen.height = bitmap.height;
+          sizeCanvas(bitmap.width, bitmap.height);
         }
         ctx.drawImage(bitmap, 0, 0);
       } finally {
@@ -246,6 +250,48 @@ el("pause").onclick = () => {
   el("pause").textContent = paused ? "다시 보기" : "일시정지";
   refreshFrames();
 };
+const viewer = screen.closest("section");
+const maximize = document.createElement("button");
+maximize.type = "button";
+maximize.textContent = "화면 최대화";
+maximize.setAttribute("aria-pressed", "false");
+el("pause").after(maximize);
+
+function setMaximized(enabled) {
+  if (viewer.classList.contains("maximized") === enabled) return;
+  cancelGesture();
+  viewer.classList.toggle("maximized", enabled);
+  maximize.textContent = enabled ? "원래 크기로" : "화면 최대화";
+  maximize.setAttribute("aria-pressed", String(enabled));
+  for (const other of document.querySelectorAll("main > header, .workspace > section")) {
+    if (other !== viewer) other.inert = enabled;
+  }
+  maximize.focus({preventScroll: true});
+}
+async function restoreViewer() {
+  if (document.fullscreenElement === viewer) await document.exitFullscreen();
+  else setMaximized(false);
+}
+maximize.onclick = async () => {
+  if (viewer.classList.contains("maximized")) return restoreViewer();
+  if (document.fullscreenEnabled && viewer.requestFullscreen) {
+    try {
+      await viewer.requestFullscreen();
+      return;
+    } catch {
+      // Embedded browsers may only allow expansion inside the page.
+    }
+  }
+  setMaximized(true);
+};
+document.addEventListener("fullscreenchange", () => setMaximized(document.fullscreenElement === viewer));
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && viewer.classList.contains("maximized")) {
+    event.preventDefault();
+    event.stopPropagation();
+    restoreViewer();
+  }
+}, true);
 document.addEventListener("visibilitychange", refreshFrames);
 window.addEventListener("pagehide", () => { cancelGesture(); stream?.abort(); });
 window.addEventListener("pageshow", refreshFrames);
