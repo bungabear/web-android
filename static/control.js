@@ -98,7 +98,7 @@ let gesture;
 let deviceWidth = 0;
 let deviceHeight = 0;
 async function refreshFrames(preferSmall = false) {
-  gesture = null;
+  cancelGesture();
   stream?.abort();
   const controller = new AbortController();
   stream = controller;
@@ -115,12 +115,12 @@ async function refreshFrames(preferSmall = false) {
   const modes = el("transport").value === "rtc" ? ["WebRTC", "H.264"] : ["H.264"];
   for (const mode of modes) {
     hasFrame = false;
-    gesture = null;
+    cancelGesture();
     el("connection").textContent = mode + " 연결 중";
     try {
       await (mode === "WebRTC" ? playRTC : playVideo)(size, controller.signal, {
         input(fn) { if (stream === controller) rtcInput = fn; },
-        reset() { hasFrame = false; gesture = null; },
+        reset() { hasFrame = false; cancelGesture(); },
         panel(off) {
           if (!panelOff.disabled && !panelOff.indeterminate) panelOff.checked = off;
         },
@@ -130,7 +130,7 @@ async function refreshFrames(preferSmall = false) {
           const resized = screen.width !== w || screen.height !== h;
           if (resized) {
             screen.width = w; screen.height = h;
-            gesture = null;
+            cancelGesture();
           }
           deviceWidth = width; deviceHeight = height;
           ctx.drawImage(frame, 0, 0);
@@ -150,7 +150,7 @@ async function refreshFrames(preferSmall = false) {
     }
   }
   hasFrame = false;
-  gesture = null;
+  cancelGesture();
   el("connection").textContent = "JPEG 전환 중";
   el("frame-timing").textContent = fallback;
   let frames = 0;
@@ -183,7 +183,7 @@ async function refreshFrames(preferSmall = false) {
         const width = Number(response.headers.get("X-Screen-Width")) || bitmap.width;
         const height = Number(response.headers.get("X-Screen-Height")) || bitmap.height;
         if (width !== deviceWidth || height !== deviceHeight || screen.width !== bitmap.width || screen.height !== bitmap.height) {
-          gesture = null;
+          cancelGesture();
           deviceWidth = width;
           deviceHeight = height;
           screen.width = bitmap.width;
@@ -225,7 +225,7 @@ async function refreshFrames(preferSmall = false) {
     } catch (error) {
       if (controller.signal.aborted) return;
       hasFrame = false;
-      gesture = null;
+      cancelGesture();
       el("connection").textContent = "재연결 중 · " + error.message;
       delay = 1200;
     } finally {
@@ -242,7 +242,7 @@ el("pause").onclick = () => {
   refreshFrames();
 };
 document.addEventListener("visibilitychange", refreshFrames);
-window.addEventListener("pagehide", () => { gesture = null; stream?.abort(); });
+window.addEventListener("pagehide", () => { cancelGesture(); stream?.abort(); });
 window.addEventListener("pageshow", refreshFrames);
 
 function point(event) {
@@ -251,23 +251,95 @@ function point(event) {
   return {x: pixel(event.clientX - rect.left, rect.width, deviceWidth),
           y: pixel(event.clientY - rect.top, rect.height, deviceHeight)};
 }
-screen.addEventListener("pointerdown", event => {
-  if (!hasFrame || !event.isPrimary || event.button !== 0) return;
-  event.preventDefault();
-  screen.setPointerCapture(event.pointerId);
-  gesture = {id: event.pointerId, start: point(event), x: event.clientX, y: event.clientY};
-});
-screen.addEventListener("pointerup", event => {
-  if (!hasFrame || gesture?.id !== event.pointerId) return;
-  const end = point(event);
-  const {start, x, y} = gesture;
+function pointerEvent(drag, phase, position) {
+  if ((phase === "move" || phase === "hold") && drag.pending) {
+    if (phase === "move") Object.assign(drag.pending, {phase, ...position});
+    return;
+  }
+  const body = {phase, gesture: drag.token, size: drag.size, ...position};
+  if (phase === "move" || phase === "hold") drag.pending = body;
+  function failed(error) {
+    if (drag.failed) return;
+    drag.failed = true;
+    el("input-error").textContent = error.message;
+    if (gesture === drag) finishGesture("cancel");
+    else if (phase !== "cancel") pointerEvent(drag, "cancel", drag.last);
+  }
+  enqueueInput(async () => {
+    if (drag.pending === body) drag.pending = null;
+    if (drag.failed && phase !== "cancel") return;
+    if (drag.rtc) {
+      // The data channel guarantees delivery order. Only the end of the
+      // gesture needs to wait for an ACK before the next gesture starts.
+      const reply = drag.rtc("pointer", body, drag.size);
+      if (body.phase === "up" || body.phase === "cancel") await reply;
+      else if (body.phase === "move") {
+        drag.inFlight++;
+        reply.catch(failed).finally(() => { drag.inFlight--; scheduleMove(drag); });
+      } else reply.catch(failed);
+    } else {
+      const response = await fetch("api/pointer", {method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body), signal: AbortSignal.timeout(4500), keepalive: phase === "cancel"});
+      checkSession(response);
+      if (!response.ok) throw new Error("터치 전송 실패 · HTTP " + response.status);
+    }
+  }).catch(failed);
+}
+function scheduleMove(drag) {
+  if (gesture !== drag || !drag.unsent || drag.frame || drag.inFlight >= 3) return;
+  drag.frame = requestAnimationFrame(() => {
+    drag.frame = 0;
+    if (gesture !== drag || !drag.unsent) return;
+    drag.unsent = false;
+    pointerEvent(drag, "move", drag.last);
+  });
+}
+function finishGesture(phase) {
+  const drag = gesture;
+  if (!drag) return;
   gesture = null;
+  clearInterval(drag.heartbeat);
+  cancelAnimationFrame(drag.frame);
+  if (phase === "up" && drag.unsent) pointerEvent(drag, "move", drag.last);
+  pointerEvent(drag, phase, drag.last);
+  if (screen.hasPointerCapture(drag.id)) screen.releasePointerCapture(drag.id);
+}
+function cancelGesture() { finishGesture("cancel"); }
+function moveGesture(event) {
+  if (gesture?.id !== event.pointerId) return;
+  const position = point(event);
+  if (gesture.last.x === position.x && gesture.last.y === position.y) return;
+  gesture.last = position;
+  if (gesture.rtc) {
+    gesture.unsent = true;
+    scheduleMove(gesture);
+  } else pointerEvent(gesture, "move", position);
+}
+screen.addEventListener("pointerdown", event => {
+  if (!hasFrame || gesture || !event.isPrimary || event.button !== 0) return;
+  event.preventDefault();
   flushText();
-  if (Math.hypot(x - event.clientX, y - event.clientY) < 5) control("api/tap", end);
-  else control("api/swipe", {x1: start.x, y1: start.y, x2: end.x, y2: end.y});
+  el("input-error").textContent = "";
+  screen.setPointerCapture(event.pointerId);
+  const drag = {id: event.pointerId, token: Array.from(crypto.getRandomValues(new Uint8Array(16)),
+    b => b.toString(16).padStart(2, "0")).join(""), size: [deviceWidth, deviceHeight],
+    rtc: rtcInput, last: point(event), inFlight: 0, unsent: false, frame: 0};
+  gesture = drag;
+  pointerEvent(drag, "down", drag.last);
+  drag.heartbeat = setInterval(() => pointerEvent(drag, "hold", drag.last), 1800);
+});
+screen.addEventListener("pointermove", moveGesture);
+screen.addEventListener("pointerup", event => {
+  if (gesture?.id !== event.pointerId) return;
+  moveGesture(event);
+  finishGesture("up");
   keyboard.focus({preventScroll: true});
 });
-screen.addEventListener("lostpointercapture", () => { gesture = null; });
+for (const name of ["pointercancel", "lostpointercapture"]) {
+  screen.addEventListener(name, event => { if (gesture?.id === event.pointerId) cancelGesture(); });
+}
+screen.addEventListener("contextmenu", event => event.preventDefault());
+window.addEventListener("blur", cancelGesture);
 
 let composing = false;
 let inputTimer;

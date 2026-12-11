@@ -91,7 +91,10 @@ def install_rtc(app, device, panel, lock, touch, active):
                     if not active(token):
                         await pc.close()
                         return
-                    await asyncio.to_thread(touch.send, msg["action"], msg.get("point"), msg.get("size"))
+                    if msg["action"] == "pointer":
+                        await asyncio.to_thread(touch.pointer, key, msg.get("point"))
+                    else:
+                        await asyncio.to_thread(touch.send, msg["action"], msg.get("point"), msg.get("size"))
                     transmit({"ack": msg["id"]})
                 except (ValueError, OSError, RuntimeError) as exc:
                     transmit({"ack": msg["id"], "error": str(exc)})
@@ -112,7 +115,7 @@ def install_rtc(app, device, panel, lock, touch, active):
                 try:
                     msg = json.loads(raw)
                     if (isinstance(msg, dict) and type(msg.get("id")) is int
-                            and msg.get("action") in ("tap", "swipe") and not pending.full()):
+                            and msg.get("action") in ("tap", "swipe", "pointer") and not pending.full()):
                         pending.put_nowait(msg)
                     elif isinstance(msg, dict):
                         transmit({"ack": msg.get("id"), "error": "Input unavailable"})
@@ -130,8 +133,11 @@ def install_rtc(app, device, panel, lock, touch, active):
             finally:
                 track.stop()
                 input_task.cancel()
-                await pc.close()
-                peers.pop(key, None)
+                try:
+                    await asyncio.to_thread(touch.cancel_owner, key)
+                finally:
+                    await pc.close()
+                    peers.pop(key, None)
 
         asyncio.create_task(watch())
         try:

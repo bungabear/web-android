@@ -218,9 +218,13 @@ def create_app(device, password, *, instance_path=None):
 
     @app.post("/api/tap", defaults={"action": "tap"})
     @app.post("/api/swipe", defaults={"action": "swipe"})
+    @app.post("/api/pointer", defaults={"action": "pointer"})
     def gesture(action):
         try:
-            touch.send(action, request.get_json())
+            if action == "pointer":
+                touch.pointer(g.session_token, request.get_json())
+            else:
+                touch.send(action, request.get_json())
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
         except RuntimeError as exc:

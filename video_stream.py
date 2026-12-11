@@ -2,11 +2,14 @@
 
 import base64
 import hashlib
+import re
 import secrets
 import select
 import struct
+import threading
 import time
 from contextlib import ExitStack, closing
+from dataclasses import dataclass
 
 import adbutils
 
@@ -36,6 +39,17 @@ def touch_packet(kind, x, y, geometry):
                        vw, vh, 0 if kind in (1, 3) else 65535, 0, 0)
 
 
+@dataclass
+class Contact:
+    owner: object
+    gesture: str
+    socket: object
+    geometry: tuple
+    x: int
+    y: int
+    deadline: float
+
+
 class TouchInput:
     """Video-session geometry and scrcpy input sockets, protected by the device lock."""
 
@@ -43,13 +57,98 @@ class TouchInput:
         self.device = device
         self.lock = lock
         self.screens = {}
+        self.contact = None
+        self.timer = None
+
+    def _inject(self, contact, kind):
+        if contact.socket is None:
+            # uiautomator2 accepts DOWN, MOVE and UP. Android's input command
+            # also supports CANCEL, including when the video encoder is offline.
+            if kind == 3:
+                result = self.device.shell(["input", "touchscreen", "motionevent", "CANCEL",
+                                            str(contact.x), str(contact.y)])
+                if result.exit_code == 0 and not result.output.strip():
+                    return
+                kind = 1
+            if self.device.jsonrpc.injectInputEvent(kind, contact.x, contact.y, 0) is False:
+                raise RuntimeError("휴대폰이 터치 이벤트를 처리하지 못했습니다.")
+        else:
+            contact.socket.sendall(touch_packet(kind, contact.x, contact.y, contact.geometry))
+
+    def _finish(self, kind):
+        contact, self.contact = self.contact, None
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
+        self._inject(contact, kind)
+
+    def _schedule_expiry(self, contact, delay):
+        self.timer = threading.Timer(delay, self._expire, args=(contact,))
+        self.timer.daemon = True
+        self.timer.start()
+
+    def _expire(self, contact):
+        with self.lock:
+            if self.contact is contact:
+                remaining = contact.deadline - time.monotonic()
+                if remaining > 0:
+                    self._schedule_expiry(contact, remaining)
+                else:
+                    self._finish(3)
+
+    def cancel_owner(self, owner):
+        with self.lock:
+            if self.contact and self.contact.owner == owner:
+                self._finish(3)
 
     def set_geometry(self, sock, geometry):
+        # Called under the device lock on each scrcpy capture session / rotation.
+        if self.contact and self.contact.socket is sock:
+            self._finish(3)
         self.screens[sock] = geometry
 
     def remove(self, sock):
         with self.lock:
             self.screens.pop(sock, None)
+            if self.contact and self.contact.socket is sock:
+                self._finish(3)
+
+    def pointer(self, owner, body):
+        if not isinstance(body, dict):
+            raise ValueError("Invalid pointer event")
+        phase, gesture = body.get("phase"), body.get("gesture")
+        if phase not in ("down", "move", "hold", "up", "cancel") or not isinstance(gesture, str) or not re.fullmatch(r"[0-9a-f]{32}", gesture):
+            raise ValueError("Invalid pointer event")
+        x, y = body.get("x"), body.get("y")
+        if type(x) is not int or type(y) is not int:
+            raise ValueError("Invalid coordinates")
+        with self.lock:
+            c = self.contact
+            if phase == "down":
+                if c:
+                    raise RuntimeError("화면에 이미 진행 중인 터치가 있습니다.")
+                sock = next(reversed(self.screens), None)
+                geometry = self.screens[sock] if sock else (tuple(self.device.window_size()), None)
+                c = Contact(owner, gesture, sock, geometry, x, y, 0)
+            elif not c or c.owner != owner or c.gesture != gesture:
+                if phase == "cancel":
+                    return
+                raise RuntimeError("터치가 이미 종료되었습니다.")
+            if phase == "cancel":
+                self._finish(3)
+                return
+            w, h = c.geometry[0]
+            if body.get("size") != [w, h] or not (0 <= x < w and 0 <= y < h):
+                raise ValueError("Screen size or coordinates changed")
+            c.x, c.y, c.deadline = x, y, time.monotonic() + 7
+            if phase == "down":
+                self._inject(c, 0)
+                self.contact = c
+                self._schedule_expiry(c, 7)
+            elif phase == "move":
+                self._inject(c, 2)
+            elif phase == "up":
+                self._finish(1)
 
     def send(self, action, body, expected=None):
         fields = ("x", "y") if action == "tap" else ("x1", "y1", "x2", "y2")
@@ -59,6 +158,8 @@ class TouchInput:
         if any(type(v) is not int or v < 0 for v in points):
             raise ValueError("Invalid coordinates")
         with self.lock:
+            if self.contact:
+                raise RuntimeError("화면에 이미 진행 중인 터치가 있습니다.")
             sock = next(reversed(self.screens), None)
             if sock:
                 (w, h), (vw, vh) = self.screens[sock]
