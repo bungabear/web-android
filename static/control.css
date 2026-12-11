@@ -19,7 +19,8 @@ h3 { margin-top:1.5rem; font-size:1rem; }
 a { color:var(--accent); }
 .workspace { display:grid; grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:1rem; align-items:start; }
 section { background:var(--paper); border:1px solid var(--line); border-radius:14px; padding:clamp(.9rem,2vw,1.5rem); min-width:0; }
-.stage { display:grid; place-items:center; margin:.9rem 0; background:#111815; border-radius:8px; padding:6px; min-height:10rem; }
+.stage { position:relative; display:grid; place-items:center; margin:.9rem 0; background:#111815; border-radius:8px; padding:6px; min-height:10rem; }
+.rtc-stats { position:absolute; top:.5rem; right:.5rem; pointer-events:none; user-select:none; padding:.15rem .45rem; border-radius:.3rem; background:rgb(0 0 0 / 78%); color:white; font: .8rem/1.5 "IBM Plex Mono", Consolas, monospace; }
 canvas { display:block; width:auto; height:auto; max-width:100%; max-height:62vh; touch-action:none; cursor:crosshair; }
 label { display:block; margin:1rem 0 .35rem; font-weight:600; }
 label span,.hint,#connection { color:var(--muted); font-size:.85rem; }
