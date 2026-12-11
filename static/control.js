@@ -3,10 +3,6 @@
 const el = id => document.getElementById(id);
 const screen = el("screen");
 const ctx = screen.getContext("2d", {alpha: false});
-const rtcStats = document.createElement("span");
-rtcStats.className = "rtc-stats";
-rtcStats.hidden = true;
-screen.after(rtcStats);
 const keyboard = el("keyboard");
 const panelOff = el("panel-off");
 let panelChange = 0;
@@ -104,7 +100,6 @@ let deviceHeight = 0;
 async function refreshFrames(preferSmall = false) {
   cancelGesture();
   stream?.abort();
-  rtcStats.hidden = true;
   const controller = new AbortController();
   stream = controller;
   rtcInput = null;
@@ -140,23 +135,21 @@ async function refreshFrames(preferSmall = false) {
           deviceWidth = width; deviceHeight = height;
           ctx.drawImage(frame, 0, 0);
           if (mode === "WebRTC" && (!hasFrame || resized)) {
-            rtcStats.textContent = w + " × " + h + " · FPS 측정 중";
-            rtcStats.hidden = false;
+            el("connection").textContent = mode + " · " + w + " × " + h + " · FPS 측정 중";
+          } else if (!hasFrame) {
+            el("connection").textContent = mode + " · 연결됨";
           }
-          if (!hasFrame) el("connection").textContent = mode + " · 연결됨";
           hasFrame = true;
         },
         stats(fps, lag) {
           if (controller.signal.aborted || !hasFrame) return;
           const metrics = screen.width + " × " + screen.height + " · " + fps.toFixed(1) + " fps";
-          if (mode === "WebRTC") rtcStats.textContent = metrics;
-          else el("connection").textContent = mode + " · " + metrics;
+          el("connection").textContent = mode + " · " + metrics;
           if (setting === "auto" && size === "medium" && lag > 1500) refreshFrames(true);
         }
       });
     } catch (error) {
       if (controller.signal.aborted) return;
-      rtcStats.hidden = true;
       fallback = error.message;
       el("frame-timing").textContent = fallback;
     }
